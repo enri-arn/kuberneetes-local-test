@@ -19,7 +19,7 @@ spec:
           image: counter-backend:1.0 # l'immagine del backend
           volumeMounts:
             - name: counter-data
-              mountPath: /data
+              mountPath: /app/data
           ports:
             - containerPort: 3000
       volumes:

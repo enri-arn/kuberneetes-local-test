@@ -53,6 +53,22 @@ kubectl explain pod.spec.volumes
 kubectl explain pod.spec.containers.volumeMounts
 ```
 
+## Dove finisce davvero il file?
+
+Un volume conserva **solo ciò che viene scritto dentro la cartella in cui è montato** (`mountPath`). Tutto il resto finisce nel filesystem del container, che si perde quando il Pod viene sostituito.
+
+L'applicazione non sa che esiste un volume: scrive nel percorso indicato da `COUNTER_FILE`. Kubernetes non controlla che quel percorso e `mountPath` siano coerenti, quindi se non lo sono non compare nessun errore.
+
+Per guardare dentro il container:
+
+```powershell
+kubectl exec deploy/counter-deployment -- printenv COUNTER_FILE
+kubectl exec deploy/counter-deployment -- ls -l <cartella>
+kubectl exec deploy/counter-deployment -- cat <percorso del file>
+```
+
+Il port-forward è solo un tunnel: fermarlo e riavviarlo non modifica i dati.
+
 ## Prova
 
 1. Incrementa il contatore.
