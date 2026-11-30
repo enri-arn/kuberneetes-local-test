@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 4 # ne vogliamo 2
+  selector:
+    matchLabels:
+      app: web # quali Pod gestisce questo Deployment
+  template: # lo "stampo" con cui crea i Pod
+    metadata:
+      labels:
+        app: web # l'etichetta messa sui Pod
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:alpine # la stessa di prima
+          ports:
+            - containerPort: 80

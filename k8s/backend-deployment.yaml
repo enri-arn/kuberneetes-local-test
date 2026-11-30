@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: counter-deployment
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: counter # quali Pod gestisce questo Deployment
+  template: # lo "stampo" con cui crea i Pod
+    metadata:
+      labels:
+        app: counter # l'etichetta messa sui Pod
+    spec:
+      containers:
+        - name: counter
+          image: counter-backend:1.0 # l'immagine del backend
+          volumeMounts:
+            - name: counter-data
+              mountPath: /data
+          ports:
+            - containerPort: 3000
+      volumes:
+        - name: counter-data
+          persistentVolumeClaim:
+            claimName: counter-data

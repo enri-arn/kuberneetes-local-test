@@ -1,0 +1,14 @@
+# Dipendenze e output di compilazione
+node_modules/
+dist/
+.angular/
+
+# Configurazione locale
+.env
+.env.*
+
+# Dati generati dall'applicazione
+backend/data/
+
+# Log
+*.log
