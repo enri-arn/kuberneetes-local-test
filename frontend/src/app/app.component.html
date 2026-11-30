@@ -1,0 +1,17 @@
+<h1>Counter</h1>
+
+<br /><br />
+
+@if (value() !== null) {
+  <h2>{{ value() }}</h2>
+} @else {
+  <h2>Caricamento...</h2>
+}
+
+<br /><br />
+
+<button (click)="increment()">Incrementa</button>
+
+@if (errorMessage()) {
+  <p class="error">{{ errorMessage() }}</p>
+}

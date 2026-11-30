@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: counter-backend    # sarà il nome DNS
+spec:
+  type: ClusterIP          # raggiungibile solo dentro il cluster
+  selector:
+    app: counter           # quali Pod ricevono il traffico
+  ports:
+    - port: 3000           # porta del Service
+      targetPort: 3000     # porta del container

@@ -48,6 +48,12 @@ wget -qO- --post-data="" http://<nome-del-service>:<porta>/counter/increment
 exit
 ```
 
+## Cosa abbiamo osservato
+
+- Dopo la cancellazione del Pod, l'IP in EndpointSlice è cambiato, mentre nome e indirizzo del Service sono rimasti gli stessi.
+- Per qualche istante sono comparsi due IP: il Pod in chiusura e il sostituto. `Recreate` vale per gli aggiornamenti del Deployment; se cancelli un Pod a mano, il sostituto viene creato subito.
+- Il nome del Service è risolto dal DNS **del cluster**. Il tuo PC e il browser non lo usano, e un indirizzo `ClusterIP` non è raggiungibile dall'esterno.
+
 ## Service e port-forward
 
 `kubectl port-forward service/<nome> ...` sceglie comunque un solo Pod all'avvio, quindi si interrompe se quel Pod viene sostituito. La stabilità del Service vale per il traffico **dentro il cluster**. Come raggiungere l'applicazione dall'esterno lo vedremo più avanti.
