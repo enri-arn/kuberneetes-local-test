@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: counter-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: counter-frontend # quali Pod gestisce questo Deployment
+  template: # lo "stampo" con cui crea i Pod
+    metadata:
+      labels:
+        app: counter-frontend # l'etichetta messa sui Pod
+    spec:
+      containers:
+        - name: counter-frontend
+          image: counter-frontend:1.0 # l'immagine del frontend
+          ports:
+            - containerPort: 80

@@ -5,7 +5,7 @@ metadata:
 spec:
   type: ClusterIP          # raggiungibile solo dentro il cluster
   selector:
-    app: counter           # quali Pod ricevono il traffico
+    app: counter-backend           # quali Pod ricevono il traffico
   ports:
     - port: 3000           # porta del Service
       targetPort: 3000     # porta del container

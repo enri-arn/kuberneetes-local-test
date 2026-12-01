@@ -1,21 +1,21 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: counter-deployment
+  name: counter-backend
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      app: counter # quali Pod gestisce questo Deployment
+      app: counter-backend # quali Pod gestisce questo Deployment
   template: # lo "stampo" con cui crea i Pod
     metadata:
       labels:
-        app: counter # l'etichetta messa sui Pod
+        app: counter-backend # l'etichetta messa sui Pod
     spec:
       containers:
-        - name: counter
+        - name: counter-backend
           image: counter-backend:1.0 # l'immagine del backend
           volumeMounts:
             - name: counter-data
