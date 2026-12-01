@@ -24,6 +24,16 @@ kubectl get service counter-frontend      # colonne TYPE, EXTERNAL-IP, PORT(S)
 kubectl describe service counter-frontend
 ```
 
+## Cosa abbiamo osservato
+
+- L'applicazione risponde su `http://localhost:8080` senza port-forward.
+- `EXTERNAL-IP` vale `172.19.0.7`: è un indirizzo della rete Docker `kind`, assegnato a un container `kindccm-...` che fa da load balancer. Dal PC si usa `localhost`, dove Docker Desktop pubblica il servizio.
+- Prima di una prova conviene chiudere i vecchi port-forward sulla stessa porta, altrimenti non è chiaro quale strada stia usando il browser.
+
+## Perché il tunnel resta in piedi se si cancella il backend
+
+Il port-forward è collegato a un Pod del **frontend**, che non viene toccato. nginx chiama il backend attraverso il Service, il cui indirizzo non cambia. Il Deployment crea un nuovo Pod backend e, quando è pronto, le richieste tornano a funzionare.
+
 ## Nota
 
 Nelle applicazioni reali con più servizi HTTP si usa di solito un unico punto di ingresso, che smista le richieste in base a nome e percorso: **Ingress** o la più recente **Gateway API**.

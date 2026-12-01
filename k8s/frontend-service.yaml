@@ -1,11 +1,11 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: counter-frontend    # sarà il nome DNS
+  name: counter-frontend # sarà il nome DNS
 spec:
-  type: ClusterIP          # raggiungibile solo dentro il cluster
+  type: LoadBalancer
   selector:
-    app: counter-frontend           # quali Pod ricevono il traffico
+    app: counter-frontend # quali Pod ricevono il traffico
   ports:
-    - port: 80           # porta del Service
-      targetPort: 80     # porta del container
+    - port: 8080 # porta del Service
+      targetPort: 80 # porta del container
