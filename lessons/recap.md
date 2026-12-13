@@ -1,88 +1,138 @@
-# Recap: cosa sto costruendo
+# Recap: cosa ho costruito
 
-Un contatore. La pagina (Angular) chiede al backend (NestJS) di aumentare un numero, e il backend lo salva in un file che deve sopravvivere ai riavvii.
+Un contatore. La pagina (Angular) chiede al backend (NestJS) di aumentare un numero, e il backend lo salva in un file su un volume.
 
-## La mappa
+La stessa app gira due volte nello stesso cluster:
+
+| | namespace `default` | namespace `dev` |
+|---|---|---|
+| Installata con | `kubectl apply` (file in `k8s/`) | `helm` (chart in `helm/counter`) |
+| Indirizzo | http://localhost:8080 | http://localhost:8082 |
+| Pod | 2 frontend, 1 backend | 1 frontend, 1 backend |
+
+## La mappa (uguale nei due namespace)
 
 ```text
-   BROWSER  ->  http://localhost:8080
-                     |
-+--------------------|---------------- CLUSTER ------------------+
-|                    v                                          |
-|      Service counter-frontend   (LoadBalancer, 8080 -> 80)    |
-|             |                |                                |
-|             v                v                                |
-|      [Pod frontend]    [Pod frontend]    <- Deployment, 2     |
-|       nginx+Angular     nginx+Angular                         |
-|             |                |                                |
-|             +-------+--------+   richieste /api/...           |
-|                     v                                         |
-|      Service counter-backend    (ClusterIP, 3000)             |
-|                     |                                         |
-|                     v                                         |
-|              [Pod backend]               <- Deployment, 1     |
-|                 NestJS                                        |
-|                     |  cartella /app/data                     |
-|                     v                                         |
-|       PVC counter-data -> volume con counter.txt              |
+   BROWSER
+      |
++-----|------------------------- NAMESPACE ----------------------+
+|     v                                                         |
+|  Service counter-frontend   (LoadBalancer)                    |
+|     |                                                         |
+|     v                                                         |
+|  Pod frontend: nginx + Angular        <- Deployment           |
+|     |  richieste /api/...                                     |
+|     v                                                         |
+|  Service counter-backend    (ClusterIP, 3000)                 |
+|     |                                                         |
+|     v                                                         |
+|  Pod backend: NestJS                  <- Deployment           |
+|     |        ^                                                |
+|     |        +-- ConfigMap counter-config (percorso del file) |
+|     |        +-- Secret counter-secret  (da SealedSecret)     |
+|     v                                                         |
+|  PVC counter-data -> volume con counter.txt                   |
 +---------------------------------------------------------------+
-```
-
-## Dal codice al Pod
-
-```text
-codice  --Dockerfile-->  immagine  --Deployment (YAML)-->  Pod
 ```
 
 ## I pezzi
 
-| Pezzo | A cosa serve | File |
-|---|---|---|
-| **Cluster** | 3 nodi: 1 control-plane (decide), 2 worker (eseguono i Pod dell'app) | Docker Desktop |
-| **Pod** | contiene il container in esecuzione; si può perdere e viene ricreato | nessuno, li crea il Deployment |
-| **Deployment** | mantiene il numero di Pod richiesto | `k8s/*-deployment.yaml` |
-| **Service** | indirizzo stabile davanti ai Pod | `k8s/*-service.yaml` |
-| **PVC** | richiesta di spazio che resta anche se il Pod muore | `k8s/backend-pvc.yaml` |
+| Pezzo | A cosa serve |
+|---|---|
+| **Pod** | il container in esecuzione; si può perdere e viene ricreato |
+| **Deployment** | mantiene i Pod richiesti e gestisce rollout e rollback |
+| **Service** | indirizzo stabile davanti ai Pod |
+| **PVC** | spazio su disco che resta anche se il Pod muore |
+| **Readiness / liveness** | può ricevere traffico? / va riavviato? |
+| **ConfigMap / Secret** | configurazione fuori dall'immagine |
+| **SealedSecret** | Secret cifrato, che si può salvare in Git |
+| **Namespace** | separa ambienti nello stesso cluster |
+| **Chart / values / release** | modelli / valori che li riempiono / un'installazione |
 
 ## Accendere l'ambiente
 
 1. Aprire Docker Desktop e aspettare che Kubernetes sia verde.
-2. `kubectl get pods` : tutti `Running` e `1/1`.
-3. Aprire `http://localhost:8080`.
+2. `kubectl get pods -A` : i Pod di `default` e `dev` sono `Running` e `1/1`.
+3. Aprire i due indirizzi.
 
-Il cluster ricorda cosa gli è stato chiesto: non serve rifare `apply`.
+Non serve rifare `apply` o `helm install`: il cluster ricorda.
 
 ## Vedere cosa succede
 
-`kubectl apply` consegna solo la richiesta. Per guardare il risultato:
+```powershell
+kubectl get pods -n <namespace> -w                       # stato in tempo reale
+kubectl describe pod <nome> -n <namespace>               # perché non parte (Events)
+kubectl logs deployment/counter-backend -n <namespace>   # cosa scrive l'app
+kubectl get svc,pvc -n <namespace>
+helm list -A
+helm get values counter -n dev
+```
+
+| Stato del Pod | Di solito significa |
+|---|---|
+| `Pending` | non assegnabile: risorse o volume |
+| `CreateContainerConfigError` | manca ConfigMap o Secret |
+| `ImagePullBackOff` | immagine o tag non trovati |
+| `0/1 Running` | la readiness fallisce |
+| `CrashLoopBackOff` | il container si riavvia di continuo |
+
+## Modificare l'app
 
 ```powershell
-kubectl get nodes                            # i nodi sono pronti?
-kubectl get pods -o wide                     # i Pod girano? su quale nodo?
-kubectl get deployments                      # quante repliche pronte?
-kubectl get services                         # come si raggiungono?
-kubectl get pvc                              # il volume è Bound?
-kubectl describe pod <nome>                  # perché non parte? (vedi Events)
-kubectl logs deployment/counter-backend      # cosa scrive l'applicazione?
+docker build -t counter-frontend:<nuovo tag> ./frontend
+# default: cambiare il tag in k8s/frontend-deployment.yaml, poi
+kubectl apply -f k8s/frontend-deployment.yaml
+# dev: cambiare il tag in helm/env/dev.yaml, poi
+helm upgrade counter helm/counter -n dev -f helm/env/dev.yaml --wait
 ```
+
+Dopo aver cambiato solo una ConfigMap o un Secret: `kubectl rollout restart deployment/<nome> -n <namespace>`.
 
 ## Ripartire da zero (solo se il cluster è stato resettato)
 
-Dalla cartella del progetto, con il cluster già creato (vedi lezione 0):
+Dalla cartella del progetto, con il cluster già creato (vedi lezione 0). L'ordine conta. I numeri dei contatori vanno persi.
 
 ```powershell
+# 1. immagini
 docker build -t counter-backend:1.0 ./backend
-docker build -t counter-frontend:1.0 ./frontend
-kubectl apply -f k8s/backend-pvc.yaml -f k8s/backend-deployment.yaml -f k8s/backend-service.yaml
+docker build -t counter-frontend:1.2 ./frontend
+
+# 2. Sealed Secrets e la chiave salvata
+kubectl apply -f https://github.com/bitnami/sealed-secrets/releases/download/v0.41.2/controller.yaml
+kubectl rollout status deployment/sealed-secrets-controller -n kube-system
+kubectl apply -f "$HOME\sealed-secrets-key-backup.yaml"
+kubectl delete pod -n kube-system -l name=sealed-secrets-controller
+kubectl rollout status deployment/sealed-secrets-controller -n kube-system
+
+# 3. namespace default
+kubectl apply -f k8s/backend-configmap.yaml -f k8s/backend-sealedsecret.yaml -f k8s/backend-pvc.yaml
+kubectl apply -f k8s/backend-deployment.yaml -f k8s/backend-service.yaml
 kubectl apply -f k8s/frontend-deployment.yaml -f k8s/frontend-service.yaml
+
+# 4. namespace dev
+helm install counter helm/counter -n dev --create-namespace -f helm/env/dev.yaml --wait
 ```
 
-`k8s/nginx-deployment.yaml` è una prova delle prime lezioni e non fa parte dell'app: per questo non usare `kubectl apply -f k8s/`.
+`k8s/nginx-deployment.yaml` è una prova delle prime lezioni, e `k8s/backend-sealedsecret-test.yaml` serve solo al namespace `test`: per questo non usare `kubectl apply -f k8s/`.
+
+## Cose da ricordare
+
+- La copia della chiave (`sealed-secrets-key-backup.yaml`, nella cartella utente) non va mai in Git.
+- `helm.sh/resource-policy: keep` protegge il PVC da `helm uninstall`, **non** dalla cancellazione del namespace o dal reset del cluster.
+- `kubectl apply` e `helm` rispondono appena il cluster accetta la richiesta: usa `--wait` o guarda i Pod.
+- Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service.
+
+## Prossimi passi
+
+1. Un secondo ambiente con il chart (per esempio `prod`).
+2. Ingress o Gateway API.
+3. OpenBao con External Secrets Operator.
 
 ## Mettiti alla prova
 
-1. Se cancello il Pod backend, cosa succede al Pod e cosa al numero del contatore?
-2. Perché il frontend chiama `counter-backend` e non l'indirizzo IP del Pod?
-3. Che differenza c'è tra `ClusterIP` e `LoadBalancer`?
-4. Perché il frontend può avere 2 repliche senza problemi, mentre il backend ne ha 1?
-5. Cosa devo fare perché una modifica al codice arrivi nel cluster?
+1. Che differenza c'è tra `kubectl apply -f` e `helm upgrade -f`?
+2. Perché lo stesso `SealedSecret` non funziona in due namespace?
+3. Un Pod è `Pending` e un altro `0/1 Running`: da dove cominci in ciascun caso?
+4. Perché la liveness del backend non controlla più `/counter`?
+5. Cosa succede ai valori passati con `--set` al successivo `upgrade`?
+6. Per aggiungere l'ambiente `prod`, quali file devi creare e quali restano uguali?

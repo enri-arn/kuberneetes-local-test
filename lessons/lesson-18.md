@@ -45,6 +45,12 @@ helm/counter/
 - I tag delle immagini vanno tra virgolette (`"1.0"`), altrimenti YAML li legge come numeri.
 - `lint` controlla che il chart sia valido, non che l'applicazione funzioni: conviene leggere l'output di `helm template`.
 
+## Proteggere i dati
+
+- `helm uninstall` cancella anche il PVC, e con lui i dati.
+- Con l'annotazione `helm.sh/resource-policy: keep` il PVC resta, e il successivo `install` lo riusa.
+- Un `install` lanciato mentre il vecchio PVC è ancora in cancellazione lascia il Pod `Pending`: `uninstall --wait` lo evita, `upgrade` lo ripara.
+
 ## Comandi
 
 ```powershell
