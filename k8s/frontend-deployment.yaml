@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: counter-frontend
-          image: counter-frontend:1.1 # l'immagine del frontend
+          image: counter-frontend:1.2 # l'immagine del frontend
           ports:
             - containerPort: 80
           resources:

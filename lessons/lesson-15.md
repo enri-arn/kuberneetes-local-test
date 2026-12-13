@@ -44,6 +44,12 @@ envFrom:
 3. Cambiare il valore nella ConfigMap e osservare cosa succede ai Pod.
 4. Creare un Secret.
 
+## Osservato
+
+- Un percorso senza `/` iniziale parte dalla cartella di lavoro (`/app`): fuori dal volume, dove il backend non può scrivere. L'errore `EACCES` si legge nei log, mentre il Pod resta `1/1`.
+- Modificare la ConfigMap non cambia i Pod già in esecuzione: le variabili d'ambiente si leggono all'avvio. Serve `kubectl rollout restart deployment/counter-backend`.
+- Tornando al file di prima si ritrova il numero: cambiare percorso non cancella i dati sul volume.
+
 ## Comandi
 
 ```powershell

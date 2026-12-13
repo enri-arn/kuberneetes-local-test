@@ -17,6 +17,9 @@ spec:
       containers:
         - name: counter-backend
           image: counter-backend:1.0 # l'immagine del backend
+          envFrom:
+            - configMapRef:
+                name: counter-config
           volumeMounts:
             - name: counter-data
               mountPath: /app/data
