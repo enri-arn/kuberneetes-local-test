@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: counter-backend
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: counter-backend # quali Pod gestisce questo Deployment
+  template: # lo "stampo" con cui crea i Pod
+    metadata:
+      labels:
+        app: counter-backend # l'etichetta messa sui Pod
+    spec:
+      containers:
+        - name: counter-backend
+          image: counter-backend:{{ .Values.backend.imageTag }}
+          envFrom:
+            - configMapRef:
+                name: counter-config
+            - secretRef:
+                name: counter-secret
+          volumeMounts:
+            - name: counter-data
+              mountPath: /app/data
+          ports:
+            - containerPort: 3000
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          livenessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /counter
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: counter-data
+          persistentVolumeClaim:
+            claimName: counter-data

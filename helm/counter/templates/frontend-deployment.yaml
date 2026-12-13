@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: counter-frontend
+spec:
+  replicas: {{ .Values.frontend.replicas | default 1 }} # numero di Pod da creare
+  selector:
+    matchLabels:
+      app: counter-frontend # quali Pod gestisce questo Deployment
+  template: # lo "stampo" con cui crea i Pod
+    metadata:
+      labels:
+        app: counter-frontend # l'etichetta messa sui Pod
+    spec:
+      containers:
+        - name: counter-frontend
+          image: counter-frontend:{{ .Values.frontend.imageTag | default "latest" }} # l'immagine del frontend
+          ports:
+            - containerPort: 80 # la porta esposta dal container
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10

@@ -1,0 +1,4 @@
+apiVersion: v2
+name: counter
+description: Contatore con Angular e NestJS
+version: 0.1.0
