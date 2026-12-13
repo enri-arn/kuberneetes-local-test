@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: counter-frontend
-          image: counter-frontend:1.0 # l'immagine del frontend
+          image: counter-frontend:1.1 # l'immagine del frontend
           ports:
             - containerPort: 80
           resources:
@@ -24,3 +24,15 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
