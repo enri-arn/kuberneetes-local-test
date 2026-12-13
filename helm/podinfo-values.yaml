@@ -1,0 +1,4 @@
+replicaCount: 3
+ui:
+  message: "Hello World! This is a custom message from the values.yaml file"
+  color: "#17694f" # un colore a scelta, per esempio "#17694f"
