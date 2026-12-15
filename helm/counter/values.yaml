@@ -1,8 +1,10 @@
 backend:
   counterFile: "/app/data/counter.txt"
   imageTag: "1.0"
-  encryptedApiToken: ""
+  secretPath: ""
 frontend:
   imageTag: "1.2"
   replicas: "2"
   port: "80"
+gateway:
+  host: "localhost"
