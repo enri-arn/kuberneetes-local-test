@@ -7,10 +7,12 @@ La stessa app gira tre volte nello stesso cluster:
 | | namespace `default` | namespace `dev` | namespace `prod` |
 |---|---|---|---|
 | Installata con | `kubectl apply` (file in `k8s/`) | `helm` + `helm/env/dev.yaml` | `helm` + `helm/env/prod.yaml` |
-| Indirizzo | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
+| Token da | SealedSecret | OpenBao (`counter/dev`) | SealedSecret, **da migrare** a OpenBao (`counter/prod`) |
+| Indirizzo diretto | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
+| Indirizzo dal Gateway | non c'è | http://dev.localhost:8090 | http://prod.localhost:8090 |
 | Pod | 2 frontend, 1 backend | 1 frontend, 1 backend | 2 frontend, 1 backend |
 
-## La mappa (uguale nei due namespace)
+## La mappa (uguale nei tre namespace)
 
 ```text
    BROWSER
@@ -35,6 +37,16 @@ La stessa app gira tre volte nello stesso cluster:
 +---------------------------------------------------------------+
 ```
 
+## L'ingresso condiviso (dev e prod)
+
+```text
+browser --> Gateway "ingresso" (porta 8090, namespace envoy-gateway-system)
+              |-- dev.localhost  --> HTTPRoute (ns dev)  --> Service counter-frontend
+              |-- prod.localhost --> HTTPRoute (ns prod) --> Service counter-frontend
+```
+
+Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è nel chart (`frontend-httproute.yaml`, nome da `gateway.host`); GatewayClass e Gateway sono in `platform/gateway.yaml` e si applicano una volta sola. `default` non ha una route.
+
 ## I pezzi
 
 | Pezzo | A cosa serve |
@@ -45,15 +57,19 @@ La stessa app gira tre volte nello stesso cluster:
 | **PVC** | spazio su disco che resta anche se il Pod muore |
 | **Readiness / liveness** | può ricevere traffico? / va riavviato? |
 | **ConfigMap / Secret** | configurazione fuori dall'immagine |
-| **SealedSecret** | Secret cifrato, che si può salvare in Git |
+| **SealedSecret** | Secret cifrato, che si può salvare in Git (ora solo `default` e `prod`) |
+| **OpenBao** | archivio dei segreti (come Key Vault), in `secret/counter/<ambiente>` |
+| **ClusterSecretStore / ExternalSecret** | connessione a OpenBao / "copia questa chiave in questo Secret" (ESO) |
 | **Namespace** | separa ambienti nello stesso cluster |
 | **Chart / values / release** | modelli / valori che li riempiono / un'installazione |
+| **Gateway / HTTPRoute** | ingresso unico / regola "questo nome va a questo Service" |
 
 ## Accendere l'ambiente
 
 1. Aprire Docker Desktop e aspettare che Kubernetes sia verde.
-2. `kubectl get pods -A` : i Pod di `default` e `dev` sono `Running` e `1/1`.
-3. Aprire i due indirizzi.
+2. `kubectl get pods -A` : i Pod di `default`, `dev` e `prod` sono `Running` e `1/1`.
+3. Aprire gli indirizzi (anche `dev.localhost:8090` e `prod.localhost:8090`).
+4. Controllare OpenBao: `kubectl exec -n openbao openbao-0 -- bao kv list secret/counter` deve mostrare `dev` e `prod`. Se è vuoto o dà errore, il Pod è ripartito: OpenBao è in modalità dev, tiene i dati in memoria, e vanno reinseriti (sezione "Segreti di un ambiente").
 
 Non serve rifare `apply` o `helm install`: il cluster ricorda.
 
@@ -88,24 +104,29 @@ helm upgrade counter helm/counter -n dev -f helm/env/dev.yaml --wait
 
 Dopo aver cambiato solo una ConfigMap o un Secret: `kubectl rollout restart deployment/<nome> -n <namespace>`.
 
-## Nuovo ambiente: cifrare il suo token
+## Segreti di un ambiente (OpenBao)
 
-Ogni namespace ha il suo token cifrato: un `SealedSecret` vale solo per **un nome e un namespace**. Sostituisci `<ambiente>` (per esempio `prod`) e il valore:
+Il token di `dev` e (dopo la migrazione) di `prod` sta in OpenBao, non in Git. Nel chart c'è solo il percorso, in `helm/env/<ambiente>.yaml`: `backend.secretPath: counter/<ambiente>`.
 
 ```powershell
-kubectl create secret generic counter-secret -n <ambiente> --from-literal=API_TOKEN=<valore> --dry-run=client -o yaml | kubeseal -n <ambiente> --format yaml -w "$env:TEMP\<ambiente>-sealed.yaml"
-code "$env:TEMP\<ambiente>-sealed.yaml"
+# inserire o cambiare un valore (ogni put crea una nuova versione)
+kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/<ambiente> API_TOKEN=<valore>
+kubectl exec -n openbao openbao-0 -- bao kv get secret/counter/<ambiente>
+# entro 1 minuto ESO aggiorna il Secret; il Pod lo vede solo dopo
+kubectl rollout restart deployment/counter-backend -n <ambiente>
 ```
 
-1. Il primo comando prepara il Secret in chiaro, senza crearlo, e `kubeseal` lo cifra.
-2. Nel file aperto copia **solo la stringa lunga** accanto a `API_TOKEN:`.
-3. Incollala in `helm/env/<ambiente>.yaml`, alla voce `backend.encryptedApiToken`.
-4. Controlla con `helm template counter helm/counter -n <ambiente> -f helm/env/<ambiente>.yaml`: nell'output il namespace deve essere quello giusto.
-5. Elimina il file temporaneo.
+Per un ambiente nuovo: `bao kv put` del suo percorso, `secretPath` nel suo file `helm/env/<ambiente>.yaml`, poi `helm install ... -n <ambiente> -f helm/env/<ambiente>.yaml`. Se OpenBao riparte, rifai i `kv put` (i valori finti di prova: `token-dev-openbao`, `token-prod-openbao`).
 
-Più segreti insieme: `--from-env-file=<file>.env` al posto di `--from-literal`. Il file `.env` è in chiaro e non va mai in Git.
+## Namespace `default`: SealedSecret
 
-Quando i segreti saranno molti, la soluzione è un archivio centrale (OpenBao con External Secrets Operator): è in programma a fine percorso.
+`default` non usa Helm e ha ancora il suo `SealedSecret` in `k8s/`. Per cifrare di nuovo un token (un SealedSecret vale per **un solo nome e namespace**):
+
+```powershell
+kubectl create secret generic counter-secret -n default --from-literal=API_TOKEN=<valore> --dry-run=client -o yaml | kubeseal -n default --format yaml -w "$env:TEMP\default-sealed.yaml"
+```
+
+Copia il risultato in `k8s/backend-sealedsecret.yaml` e poi elimina il file temporaneo. Un file `.env` in chiaro non va mai in Git.
 
 ## Ripartire da zero (solo se il cluster è stato resettato)
 
@@ -128,9 +149,27 @@ kubectl apply -f k8s/backend-configmap.yaml -f k8s/backend-sealedsecret.yaml -f 
 kubectl apply -f k8s/backend-deployment.yaml -f k8s/backend-service.yaml
 kubectl apply -f k8s/frontend-deployment.yaml -f k8s/frontend-service.yaml
 
-# 4. namespace dev
-helm install counter helm/counter -n dev --create-namespace -f helm/env/dev.yaml --wait
+# 4. Gateway (prima di dev e prod, perché le HTTPRoute ne hanno bisogno)
+helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 -n envoy-gateway-system --create-namespace --wait
+kubectl apply -f platform/gateway.yaml
+
+# 5. OpenBao (modalità dev) e External Secrets
+helm repo add openbao https://openbao.github.io/openbao-helm
+helm repo add external-secrets https://charts.external-secrets.io
+helm repo update
+helm install openbao openbao/openbao --version 0.30.8 -n openbao --create-namespace --set "server.dev.enabled=true" --wait
+helm install external-secrets external-secrets/external-secrets --version 2.15.0 -n external-secrets --create-namespace --wait
+kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/dev API_TOKEN=<valore dev>
+kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/prod API_TOKEN=<valore prod>
+kubectl create secret generic openbao-token -n external-secrets --from-literal=token=root
+kubectl apply -f platform/openbao-clustersecretstore.yaml
+
+# 6. namespace dev e prod
+helm install counter helm/counter -n dev  --create-namespace -f helm/env/dev.yaml  --wait
+helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.yaml --wait
 ```
+
+`--version` vuole la CHART VERSION (colonna di `helm search repo`), non la APP VERSION. Questo ordine funziona per `dev`; `prod` richiede prima la migrazione a OpenBao (altrimenti il chart attuale chiede il token a OpenBao, che deve già contenerlo: i `kv put` stanno prima).
 
 `k8s/nginx-deployment.yaml` è una prova delle prime lezioni, e `k8s/backend-sealedsecret-test.yaml` serve solo al namespace `test`: per questo non usare `kubectl apply -f k8s/`.
 
@@ -138,15 +177,18 @@ helm install counter helm/counter -n dev --create-namespace -f helm/env/dev.yaml
 
 - La copia della chiave (`sealed-secrets-key-backup.yaml`, nella cartella utente) non va mai in Git.
 - `helm.sh/resource-policy: keep` protegge il PVC da `helm uninstall`, **non** dalla cancellazione del namespace o dal reset del cluster.
-- Con Helm, `-n <ambiente>` e `-f helm/env/<ambiente>.yaml` vanno sempre in coppia: se li sbagli Helm non se ne accorge.
+- Con Helm, `-n <ambiente>` e `-f helm/env/<ambiente>.yaml` vanno sempre in coppia: se li sbagli Helm non se ne accorge (successo davvero: `dev` con i values di `prod`, e il token non si decifrava). Se sospetti: `helm list -A` e `helm get values counter -n <ambiente>`.
 - `kubectl apply` e `helm` rispondono appena il cluster accetta la richiesta: usa `--wait` o guarda i Pod.
+- OpenBao in modalità dev tiene i segreti **in memoria**: se il suo Pod riparte, sono persi e vanno reinseriti. `--set server.dev.enabled=true` va ripetuto a ogni `upgrade`, altrimenti OpenBao riparte sigillato.
+- ESO aggiorna il Secret, ma il Pod vede il nuovo valore solo dopo `kubectl rollout restart`.
+- Il token `root` in `openbao-token` è solo per l'esercizio, non per dati veri.
 - Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service.
 
 ## Prossimi passi
 
-1. Un secondo ambiente con il chart (per esempio `prod`).
-2. Ingress o Gateway API.
-3. OpenBao con External Secrets Operator.
+1. Migrare `prod` a OpenBao (`helm upgrade -n prod -f helm/env/prod.yaml`).
+2. Autenticazione di ESO senza token `root` (Kubernetes auth e policy in sola lettura); poi OpenBao fuori dalla modalità dev.
+3. Lezione ACME: certificato vero con cert-manager e DNS-01, comprando un dominio.
 
 ## Mettiti alla prova
 
@@ -156,3 +198,7 @@ helm install counter helm/counter -n dev --create-namespace -f helm/env/dev.yaml
 4. Perché la liveness del backend non controlla più `/counter`?
 5. Cosa succede ai valori passati con `--set` al successivo `upgrade`?
 6. Per aggiungere l'ambiente `prod`, quali file devi creare e quali restano uguali?
+7. Perché `altro.localhost:8090` risponde 404 mentre `dev.localhost:8090` funziona?
+8. Hai lanciato `helm upgrade -n dev -f helm/env/prod.yaml`: quali tre cose vanno storte e come te ne accorgi?
+9. Cambi un valore in OpenBao: cosa si aggiorna da solo e cosa devi fare tu?
+10. Perché `kind: ClusterSecretStore` nell'ExternalSecret è obbligatorio?
