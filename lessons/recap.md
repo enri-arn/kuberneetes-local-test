@@ -2,13 +2,13 @@
 
 Un contatore. La pagina (Angular) chiede al backend (NestJS) di aumentare un numero, e il backend lo salva in un file su un volume.
 
-La stessa app gira due volte nello stesso cluster:
+La stessa app gira tre volte nello stesso cluster:
 
-| | namespace `default` | namespace `dev` |
-|---|---|---|
-| Installata con | `kubectl apply` (file in `k8s/`) | `helm` (chart in `helm/counter`) |
-| Indirizzo | http://localhost:8080 | http://localhost:8082 |
-| Pod | 2 frontend, 1 backend | 1 frontend, 1 backend |
+| | namespace `default` | namespace `dev` | namespace `prod` |
+|---|---|---|---|
+| Installata con | `kubectl apply` (file in `k8s/`) | `helm` + `helm/env/dev.yaml` | `helm` + `helm/env/prod.yaml` |
+| Indirizzo | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
+| Pod | 2 frontend, 1 backend | 1 frontend, 1 backend | 2 frontend, 1 backend |
 
 ## La mappa (uguale nei due namespace)
 
@@ -88,6 +88,25 @@ helm upgrade counter helm/counter -n dev -f helm/env/dev.yaml --wait
 
 Dopo aver cambiato solo una ConfigMap o un Secret: `kubectl rollout restart deployment/<nome> -n <namespace>`.
 
+## Nuovo ambiente: cifrare il suo token
+
+Ogni namespace ha il suo token cifrato: un `SealedSecret` vale solo per **un nome e un namespace**. Sostituisci `<ambiente>` (per esempio `prod`) e il valore:
+
+```powershell
+kubectl create secret generic counter-secret -n <ambiente> --from-literal=API_TOKEN=<valore> --dry-run=client -o yaml | kubeseal -n <ambiente> --format yaml -w "$env:TEMP\<ambiente>-sealed.yaml"
+code "$env:TEMP\<ambiente>-sealed.yaml"
+```
+
+1. Il primo comando prepara il Secret in chiaro, senza crearlo, e `kubeseal` lo cifra.
+2. Nel file aperto copia **solo la stringa lunga** accanto a `API_TOKEN:`.
+3. Incollala in `helm/env/<ambiente>.yaml`, alla voce `backend.encryptedApiToken`.
+4. Controlla con `helm template counter helm/counter -n <ambiente> -f helm/env/<ambiente>.yaml`: nell'output il namespace deve essere quello giusto.
+5. Elimina il file temporaneo.
+
+Più segreti insieme: `--from-env-file=<file>.env` al posto di `--from-literal`. Il file `.env` è in chiaro e non va mai in Git.
+
+Quando i segreti saranno molti, la soluzione è un archivio centrale (OpenBao con External Secrets Operator): è in programma a fine percorso.
+
 ## Ripartire da zero (solo se il cluster è stato resettato)
 
 Dalla cartella del progetto, con il cluster già creato (vedi lezione 0). L'ordine conta. I numeri dei contatori vanno persi.
@@ -119,6 +138,7 @@ helm install counter helm/counter -n dev --create-namespace -f helm/env/dev.yaml
 
 - La copia della chiave (`sealed-secrets-key-backup.yaml`, nella cartella utente) non va mai in Git.
 - `helm.sh/resource-policy: keep` protegge il PVC da `helm uninstall`, **non** dalla cancellazione del namespace o dal reset del cluster.
+- Con Helm, `-n <ambiente>` e `-f helm/env/<ambiente>.yaml` vanno sempre in coppia: se li sbagli Helm non se ne accorge.
 - `kubectl apply` e `helm` rispondono appena il cluster accetta la richiesta: usa `--wait` o guarda i Pod.
 - Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service.
 
