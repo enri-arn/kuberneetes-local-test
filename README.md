@@ -21,6 +21,8 @@ Questa repository viene utilizzata per:
 
 ## 📁 Struttura
 
+La spiegazione completa di tutti i pezzi è in [ARCHITETTURA.md](ARCHITETTURA.md).
+
 - `backend/` - applicazione backend utilizzata per gli esperimenti;
 - `frontend/` - applicazione frontend di esempio;
 - `k8s/` - manifest e configurazioni Kubernetes;
