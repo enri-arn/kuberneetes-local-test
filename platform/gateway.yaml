@@ -19,3 +19,14 @@ spec:
       allowedRoutes:
         namespaces:
           from: "All"
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: arvet-info-prod-tls
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: "All"

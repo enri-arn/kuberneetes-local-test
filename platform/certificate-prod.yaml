@@ -1,0 +1,13 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: arvet-info-prod
+  namespace: envoy-gateway-system
+spec:
+  secretName: arvet-info-prod-tls
+  dnsNames:
+    - dev.arvet.info
+    - prod.arvet.info
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer

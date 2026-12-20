@@ -5,4 +5,4 @@ frontend:
   replicas: "1"
   port: "8082"
 gateway:
-  host: "dev.localhost"
+  host: "dev.arvet.info"

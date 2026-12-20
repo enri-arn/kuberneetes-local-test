@@ -9,7 +9,7 @@ La stessa app gira tre volte nello stesso cluster:
 | Installata con | `kubectl apply` (file in `k8s/`) | `helm` + `helm/env/dev.yaml` | `helm` + `helm/env/prod.yaml` |
 | Token da | SealedSecret | OpenBao (`counter/dev`) | SealedSecret, **da migrare** a OpenBao (`counter/prod`) |
 | Indirizzo diretto | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
-| Indirizzo dal Gateway | non c'è | http://dev.localhost:8090 | http://prod.localhost:8090 |
+| Indirizzo dal Gateway | non c'è | https://dev.arvet.info | https://prod.arvet.info |
 | Pod | 2 frontend, 1 backend | 1 frontend, 1 backend | 2 frontend, 1 backend |
 
 ## La mappa (uguale nei tre namespace)
@@ -40,9 +40,9 @@ La stessa app gira tre volte nello stesso cluster:
 ## L'ingresso condiviso (dev e prod)
 
 ```text
-browser --> Gateway "ingresso" (porta 8090, namespace envoy-gateway-system)
-              |-- dev.localhost  --> HTTPRoute (ns dev)  --> Service counter-frontend
-              |-- prod.localhost --> HTTPRoute (ns prod) --> Service counter-frontend
+browser --> Gateway "ingresso" (443 HTTPS e 8090 HTTP, namespace envoy-gateway-system)
+              |-- dev.arvet.info  --> HTTPRoute (ns dev)  --> Service counter-frontend
+              |-- prod.arvet.info --> HTTPRoute (ns prod) --> Service counter-frontend
 ```
 
 Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è nel chart (`frontend-httproute.yaml`, nome da `gateway.host`); GatewayClass e Gateway sono in `platform/gateway.yaml` e si applicano una volta sola. `default` non ha una route.
@@ -68,7 +68,7 @@ Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è
 
 1. Aprire Docker Desktop e aspettare che Kubernetes sia verde.
 2. `kubectl get pods -A` : i Pod di `default`, `dev` e `prod` sono `Running` e `1/1`.
-3. Aprire gli indirizzi (anche `dev.localhost:8090` e `prod.localhost:8090`).
+3. Aprire gli indirizzi (anche `https://dev.arvet.info` e `https://prod.arvet.info`).
 4. **Sbloccare OpenBao**: dopo ogni riavvio è sigillato (Pod `0/1`), i segreti restano sul disco ma non risponde.
 
 ```powershell
@@ -135,6 +135,31 @@ kubectl create secret generic counter-secret -n default --from-literal=API_TOKEN
 
 Copia il risultato in `k8s/backend-sealedsecret.yaml` e poi elimina il file temporaneo. Un file `.env` in chiaro non va mai in Git.
 
+## HTTPS con certificato vero
+
+```text
+Cloudflare token -> OpenBao -> ESO -> Secret in cert-manager
+cert-manager -> Let's Encrypt (DNS-01) -> Secret arvet-info-prod-tls -> Gateway :443
+```
+
+| Pezzo | Dove |
+|---|---|
+| dominio | `arvet.info`: registrato su Squarespace, DNS su Cloudflare |
+| record `A` `dev`, `prod` | `127.0.0.1`, DNS only |
+| cert-manager | `platform/cert-manager-values.yaml` |
+| token nel cluster | `platform/cloudflare-externalsecret.yaml` (+ policy `certmanager-read`) |
+| chi emette / cosa | `platform/clusterissuer-*.yaml`, `platform/certificate-*.yaml` |
+| listener HTTPS | `platform/gateway.yaml` |
+
+```powershell
+kubectl get certificate -n envoy-gateway-system            # READY True
+kubectl describe challenge -n envoy-gateway-system         # se resta False
+curl.exe -I --resolve dev.arvet.info:443:127.0.0.1 https://dev.arvet.info/
+```
+
+- Il certificato si rinnova da solo, ma serve che il cluster sia acceso, OpenBao sbloccato e il token Cloudflare valido (**scade a dicembre 2027**).
+- La produzione di Let's Encrypt ha limiti: per le prove usare `letsencrypt-staging`.
+
 ## Ripartire da zero (solo se il cluster è stato resettato)
 
 Dalla cartella del progetto, con il cluster già creato (vedi lezione 0). L'ordine conta. I numeri dei contatori vanno persi.
@@ -179,6 +204,16 @@ kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/config kubernetes
 kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/role/eso bound_service_account_names=external-secrets bound_service_account_namespaces=external-secrets policies=counter-read ttl=1h
 kubectl apply -f platform/openbao-clustersecretstore.yaml
 
+# 5 bis. HTTPS: token Cloudflare in OpenBao (uno nuovo se il vecchio è perso), poi cert-manager
+kubectl exec -n openbao openbao-0 -- bao kv put secret/cert-manager/cloudflare api-token=<token>
+Get-Content .\platform\openbao-policy-certmanager-read.hcl | kubectl exec -i -n openbao openbao-0 -- bao policy write certmanager-read -
+kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/role/eso bound_service_account_names=external-secrets bound_service_account_namespaces=external-secrets policies="counter-read,certmanager-read" ttl=1h
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager --version v1.22.0 -n cert-manager --create-namespace -f platform/cert-manager-values.yaml --wait
+kubectl apply -f platform/cloudflare-externalsecret.yaml
+kubectl apply -f platform/clusterissuer-prod.yaml
+kubectl apply -f platform/certificate-prod.yaml
+
 # 6. namespace dev e prod
 helm install counter helm/counter -n dev  --create-namespace -f helm/env/dev.yaml  --wait
 helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.yaml --wait
@@ -201,9 +236,8 @@ helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.ya
 
 ## Prossimi passi
 
-1. HTTPS con un certificato vero: dominio, Let's Encrypt, cert-manager, sfida DNS-01.
-2. Argo CD (GitOps): il cluster si allinea a quello che c'è in Git.
-3. Pipeline (GitHub Actions): costruisce le immagini e aggiorna il tag in Git.
+1. Argo CD (GitOps): il cluster si allinea a quello che c'è in Git.
+2. Pipeline (GitHub Actions): costruisce le immagini e aggiorna il tag in Git.
 
 ## Mettiti alla prova
 
