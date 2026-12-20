@@ -90,3 +90,29 @@ helm search repo openbao/openbao --versions | Select-Object -First 5
 - OpenBao fuori dalla modalità dev (inizializzazione, sigillo, disco).
 - Pulire il namespace `eso-test` e i file di prova.
 
+## Seconda parte: OpenBao con disco
+
+- Il passaggio da modalità dev a normale con `helm upgrade` è **fallito**: un StatefulSet non permette di aggiungere un disco dopo la creazione (campi immutabili). Si è disinstallato e reinstallato.
+- Values in `platform/openbao-values.yaml`: disco da 1Gi, injector spento.
+- `init` (una volta sola) crea chiave di sblocco e token `root`; salvati in `openbao-init.json`, fuori dal repository.
+- `unseal` va ripetuto dopo ogni riavvio. Pod `0/1` = sigillato (la readiness esegue `bao status`).
+- Il cassetto `secret/` (KV v2) va creato a mano: `bao secrets enable -path=secret kv-v2`.
+- Il token `root` della modalità dev non vale più: il ClusterSecretStore è `InvalidProviderConfig` finché non si passa a Kubernetes auth.
+- Le app restano su: i Secret già creati restano nel cluster anche se ESO non legge.
+
+## Terza parte: ESO senza token fisso
+
+- `platform/openbao-policy-counter-read.hcl`: sola lettura su `secret/data/counter/*`. Caricata con `bao policy write counter-read -`.
+- Kubernetes auth attivata in OpenBao (`auth/kubernetes`), ruolo `eso`: l'account di servizio `external-secrets/external-secrets` riceve la policy `counter-read` (ttl 1h).
+- Nel ClusterSecretStore `auth.kubernetes` (`mountPath: kubernetes`, `role: eso`, `serviceAccountRef`) al posto di `tokenSecretRef`.
+- Il Secret `openbao-token` è stato cancellato: ESO continua a sincronizzare.
+
+Osservazioni:
+
+- Una policy vale alla lettera: senza `/*` il risultato era `deny` sui segreti sottostanti.
+- `bao token capabilities` permette di provare una policy prima di usarla.
+- Errori incontrati: `mountPath` con `auth/` ripetuto e nome del ruolo sbagliato. Il motivo vero stava nei log di ESO (`kubectl logs -n external-secrets deploy/external-secrets`), non in `describe`.
+- Dopo molti fallimenti ESO riprova sempre più di rado: l'annotazione `force-sync` lo fa ripartire subito.
+
+Restano da considerare: stessa policy per tutti gli ambienti (un ExternalSecret di `dev` potrebbe leggere `counter/prod`) e `unseal` manuale a ogni riavvio.
+

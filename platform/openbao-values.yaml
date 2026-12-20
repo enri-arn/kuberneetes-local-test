@@ -1,0 +1,5 @@
+server:
+  dataStorage:
+    size: 1Gi
+injector:
+  enabled: false

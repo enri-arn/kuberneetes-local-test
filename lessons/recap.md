@@ -69,7 +69,14 @@ Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è
 1. Aprire Docker Desktop e aspettare che Kubernetes sia verde.
 2. `kubectl get pods -A` : i Pod di `default`, `dev` e `prod` sono `Running` e `1/1`.
 3. Aprire gli indirizzi (anche `dev.localhost:8090` e `prod.localhost:8090`).
-4. Controllare OpenBao: `kubectl exec -n openbao openbao-0 -- bao kv list secret/counter` deve mostrare `dev` e `prod`. Se è vuoto o dà errore, il Pod è ripartito: OpenBao è in modalità dev, tiene i dati in memoria, e vanno reinseriti (sezione "Segreti di un ambiente").
+4. **Sbloccare OpenBao**: dopo ogni riavvio è sigillato (Pod `0/1`), i segreti restano sul disco ma non risponde.
+
+```powershell
+$k = (Get-Content "$HOME\openbao-init.json" | ConvertFrom-Json).unseal_keys_b64[0]
+kubectl exec -n openbao openbao-0 -- bao operator unseal $k
+```
+
+Per usare `bao` nel Pod serve anche presentarsi di nuovo: `$t = (Get-Content "$HOME\openbao-init.json" | ConvertFrom-Json).root_token` e `kubectl exec -n openbao openbao-0 -- bao login $t`.
 
 Non serve rifare `apply` o `helm install`: il cluster ricorda.
 
@@ -116,7 +123,7 @@ kubectl exec -n openbao openbao-0 -- bao kv get secret/counter/<ambiente>
 kubectl rollout restart deployment/counter-backend -n <ambiente>
 ```
 
-Per un ambiente nuovo: `bao kv put` del suo percorso, `secretPath` nel suo file `helm/env/<ambiente>.yaml`, poi `helm install ... -n <ambiente> -f helm/env/<ambiente>.yaml`. Se OpenBao riparte, rifai i `kv put` (i valori finti di prova: `token-dev-openbao`, `token-prod-openbao`).
+Per un ambiente nuovo: `bao kv put` del suo percorso, `secretPath` nel suo file `helm/env/<ambiente>.yaml`, poi `helm install ... -n <ambiente> -f helm/env/<ambiente>.yaml`.
 
 ## Namespace `default`: SealedSecret
 
@@ -153,15 +160,23 @@ kubectl apply -f k8s/frontend-deployment.yaml -f k8s/frontend-service.yaml
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 -n envoy-gateway-system --create-namespace --wait
 kubectl apply -f platform/gateway.yaml
 
-# 5. OpenBao (modalità dev) e External Secrets
+# 5. OpenBao (con disco) e External Secrets
 helm repo add openbao https://openbao.github.io/openbao-helm
 helm repo add external-secrets https://charts.external-secrets.io
 helm repo update
-helm install openbao openbao/openbao --version 0.30.8 -n openbao --create-namespace --set "server.dev.enabled=true" --wait
+helm install openbao openbao/openbao --version 0.30.8 -n openbao --create-namespace -f platform/openbao-values.yaml
 helm install external-secrets external-secrets/external-secrets --version 2.15.0 -n external-secrets --create-namespace --wait
+# init (UNA volta, salva chiave e token fuori dal repository) e unseal
+kubectl exec -n openbao openbao-0 -- bao operator init -key-shares=1 -key-threshold=1 -format=json > "$HOME\openbao-init.json"
+# poi unseal e login come in "Accendere l'ambiente"
+kubectl exec -n openbao openbao-0 -- bao secrets enable -path=secret kv-v2
 kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/dev API_TOKEN=<valore dev>
 kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/prod API_TOKEN=<valore prod>
-kubectl create secret generic openbao-token -n external-secrets --from-literal=token=root
+# accesso di ESO: policy in sola lettura e Kubernetes auth
+Get-Content .\platform\openbao-policy-counter-read.hcl | kubectl exec -i -n openbao openbao-0 -- bao policy write counter-read -
+kubectl exec -n openbao openbao-0 -- bao auth enable kubernetes
+kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443
+kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/role/eso bound_service_account_names=external-secrets bound_service_account_namespaces=external-secrets policies=counter-read ttl=1h
 kubectl apply -f platform/openbao-clustersecretstore.yaml
 
 # 6. namespace dev e prod
@@ -169,7 +184,7 @@ helm install counter helm/counter -n dev  --create-namespace -f helm/env/dev.yam
 helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.yaml --wait
 ```
 
-`--version` vuole la CHART VERSION (colonna di `helm search repo`), non la APP VERSION. Questo ordine funziona per `dev`; `prod` richiede prima la migrazione a OpenBao (altrimenti il chart attuale chiede il token a OpenBao, che deve già contenerlo: i `kv put` stanno prima).
+`--version` vuole la CHART VERSION (colonna di `helm search repo`), non la APP VERSION.
 
 `k8s/nginx-deployment.yaml` è una prova delle prime lezioni, e `k8s/backend-sealedsecret-test.yaml` serve solo al namespace `test`: per questo non usare `kubectl apply -f k8s/`.
 
@@ -179,16 +194,16 @@ helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.ya
 - `helm.sh/resource-policy: keep` protegge il PVC da `helm uninstall`, **non** dalla cancellazione del namespace o dal reset del cluster.
 - Con Helm, `-n <ambiente>` e `-f helm/env/<ambiente>.yaml` vanno sempre in coppia: se li sbagli Helm non se ne accorge (successo davvero: `dev` con i values di `prod`, e il token non si decifrava). Se sospetti: `helm list -A` e `helm get values counter -n <ambiente>`.
 - `kubectl apply` e `helm` rispondono appena il cluster accetta la richiesta: usa `--wait` o guarda i Pod.
-- OpenBao in modalità dev tiene i segreti **in memoria**: se il suo Pod riparte, sono persi e vanno reinseriti. `--set server.dev.enabled=true` va ripetuto a ogni `upgrade`, altrimenti OpenBao riparte sigillato.
+- OpenBao dopo ogni riavvio è sigillato: va sbloccato a mano. La chiave e il token `root` stanno in `openbao-init.json` nella cartella utente: se perdi quel file, i dati sul disco non si recuperano. Non aprirlo in sessioni condivise, non metterlo in Git.
 - ESO aggiorna il Secret, ma il Pod vede il nuovo valore solo dopo `kubectl rollout restart`.
-- Il token `root` in `openbao-token` è solo per l'esercizio, non per dati veri.
+- ESO entra in OpenBao con il suo account di servizio (Kubernetes auth) e può solo leggere `counter/*`: nessun token da conservare. Se qualcosa non sincronizza: log di ESO, poi annotazione `force-sync`.
 - Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service.
 
 ## Prossimi passi
 
-1. Migrare `prod` a OpenBao (`helm upgrade -n prod -f helm/env/prod.yaml`).
-2. Autenticazione di ESO senza token `root` (Kubernetes auth e policy in sola lettura); poi OpenBao fuori dalla modalità dev.
-3. Lezione ACME: certificato vero con cert-manager e DNS-01, comprando un dominio.
+1. HTTPS con un certificato vero: dominio, Let's Encrypt, cert-manager, sfida DNS-01.
+2. Argo CD (GitOps): il cluster si allinea a quello che c'è in Git.
+3. Pipeline (GitHub Actions): costruisce le immagini e aggiorna il tag in Git.
 
 ## Mettiti alla prova
 
