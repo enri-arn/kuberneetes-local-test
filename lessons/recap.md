@@ -7,7 +7,7 @@ La stessa app gira tre volte nello stesso cluster:
 | | namespace `default` | namespace `dev` | namespace `prod` |
 |---|---|---|---|
 | Installata con | `kubectl apply` (file in `k8s/`) | `helm` + `helm/env/dev.yaml` | `helm` + `helm/env/prod.yaml` |
-| Token da | SealedSecret | OpenBao (`counter/dev`) | SealedSecret, **da migrare** a OpenBao (`counter/prod`) |
+| Token da | SealedSecret | OpenBao (`counter/dev`) | OpenBao (`counter/prod`) |
 | Indirizzo diretto | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
 | Indirizzo dal Gateway | non c'è | https://dev.arvet.info | https://prod.arvet.info |
 | Pod | 2 frontend, 1 backend | 1 frontend, 1 backend | 2 frontend, 1 backend |
@@ -31,7 +31,7 @@ La stessa app gira tre volte nello stesso cluster:
 |  Pod backend: NestJS                  <- Deployment           |
 |     |        ^                                                |
 |     |        +-- ConfigMap counter-config (percorso del file) |
-|     |        +-- Secret counter-secret  (da SealedSecret)     |
+|     |        +-- Secret counter-secret  (OpenBao/ESO o SealedSecret) |
 |     v                                                         |
 |  PVC counter-data -> volume con counter.txt                   |
 +---------------------------------------------------------------+
@@ -57,7 +57,7 @@ Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è
 | **PVC** | spazio su disco che resta anche se il Pod muore |
 | **Readiness / liveness** | può ricevere traffico? / va riavviato? |
 | **ConfigMap / Secret** | configurazione fuori dall'immagine |
-| **SealedSecret** | Secret cifrato, che si può salvare in Git (ora solo `default` e `prod`) |
+| **SealedSecret** | Secret cifrato, che si può salvare in Git (ora solo `default`); si decifra solo con la chiave privata del controller |
 | **OpenBao** | archivio dei segreti (come Key Vault), in `secret/counter/<ambiente>` |
 | **ClusterSecretStore / ExternalSecret** | connessione a OpenBao / "copia questa chiave in questo Secret" (ESO) |
 | **Namespace** | separa ambienti nello stesso cluster |
@@ -72,11 +72,12 @@ Si sceglie l'ambiente dal **nome**. Un nome senza regola dà 404. L'HTTPRoute è
 4. **Sbloccare OpenBao**: dopo ogni riavvio è sigillato (Pod `0/1`), i segreti restano sul disco ma non risponde.
 
 ```powershell
-$k = (Get-Content "$HOME\openbao-init.json" | ConvertFrom-Json).unseal_keys_b64[0]
-kubectl exec -n openbao openbao-0 -- bao operator unseal $k
+$init = Get-Content "$HOME\openbao-init.json" -Raw | ConvertFrom-Json
+kubectl exec -n openbao openbao-0 -- bao operator unseal $init.unseal_keys_b64[0]
+kubectl exec -n openbao openbao-0 -- bao login -no-print $init.root_token
 ```
 
-Per usare `bao` nel Pod serve anche presentarsi di nuovo: `$t = (Get-Content "$HOME\openbao-init.json" | ConvertFrom-Json).root_token` e `kubectl exec -n openbao openbao-0 -- bao login $t`.
+Se `login` risponde `permission denied`, quel file non appartiene a **questo** OpenBao (vedi "Cose da ricordare").
 
 Non serve rifare `apply` o `helm install`: il cluster ricorda.
 
@@ -113,7 +114,7 @@ Dopo aver cambiato solo una ConfigMap o un Secret: `kubectl rollout restart depl
 
 ## Segreti di un ambiente (OpenBao)
 
-Il token di `dev` e (dopo la migrazione) di `prod` sta in OpenBao, non in Git. Nel chart c'è solo il percorso, in `helm/env/<ambiente>.yaml`: `backend.secretPath: counter/<ambiente>`.
+Il token di `dev` e `prod` sta in OpenBao, non in Git. Nel chart c'è solo il percorso, in `helm/env/<ambiente>.yaml`: `backend.secretPath: counter/<ambiente>`.
 
 ```powershell
 # inserire o cambiare un valore (ogni put crea una nuova versione)
@@ -160,64 +161,109 @@ curl.exe -I --resolve dev.arvet.info:443:127.0.0.1 https://dev.arvet.info/
 - Il certificato si rinnova da solo, ma serve che il cluster sia acceso, OpenBao sbloccato e il token Cloudflare valido (**scade a dicembre 2027**).
 - La produzione di Let's Encrypt ha limiti: per le prove usare `letsencrypt-staging`.
 
-## Ripartire da zero (solo se il cluster è stato resettato)
+## Ripartire da zero su un PC nuovo
 
-Dalla cartella del progetto, con il cluster già creato (vedi lezione 0). L'ordine conta. I numeri dei contatori vanno persi.
+Si parte da un Windows 11 senza niente (nemmeno Docker). L'ordine conta. I numeri dei contatori vanno persi.
+
+### A. Cosa serve avere in mano
+
+| Cosa | Dove | Se manca |
+|---|---|---|
+| token API Cloudflare | dashboard Cloudflare → My Profile → API Tokens | se ne crea uno nuovo: permessi *Zone → DNS → Edit* e *Zone → Zone → Read*, solo sulla zona `arvet.info` |
+| `sealed-secrets-key-backup.yaml` | cartella utente (fuori da Git) | senza, il `SealedSecret` in `k8s/` non si decifra: rigenerarlo con `kubeseal` (sezione `default`) oppure saltare `default` |
+| `openbao-init.json` | **non** si porta da un altro PC: si crea al punto D | — |
+
+### B. Strumenti (PowerShell)
 
 ```powershell
-# 1. immagini
+winget install --id Git.Git -e
+winget install --id Docker.DockerDesktop -e
+winget install --id Helm.Helm -e
+# kubeseal serve solo per rigenerare il SealedSecret di default (binario da github.com/bitnami-labs/sealed-secrets/releases)
+wsl --update          # Docker Desktop usa WSL2; riavviare il PC se richiesto
+```
+
+Riavviare il PC se Docker lo chiede, poi aprire un **nuovo** terminale (il `PATH` si aggiorna solo lì). Avviare Docker Desktop, attivare *Settings → General → Use containerd for pulling and storing images*, e creare il cluster come nella lezione 0 (tipo **kind**, 3 nodi). `kubectl` arriva con Docker Desktop.
+
+```powershell
+git clone <url del repository> kuberneetes-local-test
+cd kuberneetes-local-test
+docker info --format '{{.CgroupVersion}}'     # 2
+kubectl get nodes                             # 3 nodi Ready
+```
+
+### C. Immagini e namespace `default`
+
+```powershell
 docker build -t counter-backend:1.0 ./backend
 docker build -t counter-frontend:1.2 ./frontend
+# se più avanti un Pod va in ImagePullBackOff su queste immagini, vanno importate nei nodi del cluster
 
-# 2. Sealed Secrets e la chiave salvata
+# Sealed Secrets (se la chiave non c'è, saltare la riga con il backup e rigenerare k8s/backend-sealedsecret.yaml dopo il riavvio del controller)
 kubectl apply -f https://github.com/bitnami/sealed-secrets/releases/download/v0.41.2/controller.yaml
 kubectl rollout status deployment/sealed-secrets-controller -n kube-system
 kubectl apply -f "$HOME\sealed-secrets-key-backup.yaml"
 kubectl delete pod -n kube-system -l name=sealed-secrets-controller
 kubectl rollout status deployment/sealed-secrets-controller -n kube-system
 
-# 3. namespace default
 kubectl apply -f k8s/backend-configmap.yaml -f k8s/backend-sealedsecret.yaml -f k8s/backend-pvc.yaml
 kubectl apply -f k8s/backend-deployment.yaml -f k8s/backend-service.yaml
 kubectl apply -f k8s/frontend-deployment.yaml -f k8s/frontend-service.yaml
+```
 
-# 4. Gateway (prima di dev e prod, perché le HTTPRoute ne hanno bisogno)
+### D. Gateway, OpenBao, External Secrets
+
+```powershell
+# Gateway (prima di dev e prod, perché le HTTPRoute ne hanno bisogno)
 helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 -n envoy-gateway-system --create-namespace --wait
 kubectl apply -f platform/gateway.yaml
 
-# 5. OpenBao (con disco) e External Secrets
 helm repo add openbao https://openbao.github.io/openbao-helm
 helm repo add external-secrets https://charts.external-secrets.io
+helm repo add jetstack https://charts.jetstack.io
 helm repo update
 helm install openbao openbao/openbao --version 0.30.8 -n openbao --create-namespace -f platform/openbao-values.yaml
 helm install external-secrets external-secrets/external-secrets --version 2.15.0 -n external-secrets --create-namespace --wait
-# init (UNA volta, salva chiave e token fuori dal repository) e unseal
+
+# init: UNA volta per cluster. Se esiste già un openbao-init.json di un altro PC, rinominarlo prima (non funziona qui)
 kubectl exec -n openbao openbao-0 -- bao operator init -key-shares=1 -key-threshold=1 -format=json > "$HOME\openbao-init.json"
-# poi unseal e login come in "Accendere l'ambiente"
+$init = Get-Content "$HOME\openbao-init.json" -Raw | ConvertFrom-Json
+kubectl exec -n openbao openbao-0 -- bao operator unseal $init.unseal_keys_b64[0]
+kubectl exec -n openbao openbao-0 -- bao login -no-print $init.root_token
+
 kubectl exec -n openbao openbao-0 -- bao secrets enable -path=secret kv-v2
 kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/dev API_TOKEN=<valore dev>
 kubectl exec -n openbao openbao-0 -- bao kv put secret/counter/prod API_TOKEN=<valore prod>
 # accesso di ESO: policy in sola lettura e Kubernetes auth
 Get-Content .\platform\openbao-policy-counter-read.hcl | kubectl exec -i -n openbao openbao-0 -- bao policy write counter-read -
+Get-Content .\platform\openbao-policy-certmanager-read.hcl | kubectl exec -i -n openbao openbao-0 -- bao policy write certmanager-read -
 kubectl exec -n openbao openbao-0 -- bao auth enable kubernetes
 kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc:443
-kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/role/eso bound_service_account_names=external-secrets bound_service_account_namespaces=external-secrets policies=counter-read ttl=1h
-kubectl apply -f platform/openbao-clustersecretstore.yaml
-
-# 5 bis. HTTPS: token Cloudflare in OpenBao (uno nuovo se il vecchio è perso), poi cert-manager
-kubectl exec -n openbao openbao-0 -- bao kv put secret/cert-manager/cloudflare api-token=<token>
-Get-Content .\platform\openbao-policy-certmanager-read.hcl | kubectl exec -i -n openbao openbao-0 -- bao policy write certmanager-read -
 kubectl exec -n openbao openbao-0 -- bao write auth/kubernetes/role/eso bound_service_account_names=external-secrets bound_service_account_namespaces=external-secrets policies="counter-read,certmanager-read" ttl=1h
-helm repo add jetstack https://charts.jetstack.io
+kubectl apply -f platform/openbao-clustersecretstore.yaml
+```
+
+### E. HTTPS (cert-manager + Cloudflare)
+
+```powershell
+kubectl exec -n openbao openbao-0 -- bao kv put secret/cert-manager/cloudflare api-token=<token Cloudflare>
 helm install cert-manager jetstack/cert-manager --version v1.22.0 -n cert-manager --create-namespace -f platform/cert-manager-values.yaml --wait
 kubectl apply -f platform/cloudflare-externalsecret.yaml
 kubectl apply -f platform/clusterissuer-prod.yaml
 kubectl apply -f platform/certificate-prod.yaml
+kubectl get certificate -n envoy-gateway-system -w        # READY True dopo 1-3 minuti
+```
 
-# 6. namespace dev e prod
+I record `A` `dev` e `prod` su Cloudflare (`127.0.0.1`, DNS only) sono già a posto: sono sul DNS, non sul PC.
+
+### F. dev e prod
+
+```powershell
 helm install counter helm/counter -n dev  --create-namespace -f helm/env/dev.yaml  --wait
 helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.yaml --wait
 ```
+
+Verifica: `kubectl get pods -A`, poi `https://dev.arvet.info` e `https://prod.arvet.info`.
 
 `--version` vuole la CHART VERSION (colonna di `helm search repo`), non la APP VERSION.
 
@@ -230,9 +276,12 @@ helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.ya
 - Con Helm, `-n <ambiente>` e `-f helm/env/<ambiente>.yaml` vanno sempre in coppia: se li sbagli Helm non se ne accorge (successo davvero: `dev` con i values di `prod`, e il token non si decifrava). Se sospetti: `helm list -A` e `helm get values counter -n <ambiente>`.
 - `kubectl apply` e `helm` rispondono appena il cluster accetta la richiesta: usa `--wait` o guarda i Pod.
 - OpenBao dopo ogni riavvio è sigillato: va sbloccato a mano. La chiave e il token `root` stanno in `openbao-init.json` nella cartella utente: se perdi quel file, i dati sul disco non si recuperano. Non aprirlo in sessioni condivise, non metterlo in Git.
+- `openbao-init.json` appartiene a **un solo** OpenBao (cioè a un disco): su un altro PC o dopo un reset del cluster non vale più e il login dà `permission denied`. Per ogni PC tenere un file separato (es. `openbao-init.casa.json`) e usare quello giusto.
+- Non confondere `sealed-secrets-key-backup.yaml` (chiave del controller Sealed Secrets) con `openbao-init.json` (chiave OpenBao e token `root`).
 - ESO aggiorna il Secret, ma il Pod vede il nuovo valore solo dopo `kubectl rollout restart`.
 - ESO entra in OpenBao con il suo account di servizio (Kubernetes auth) e può solo leggere `counter/*`: nessun token da conservare. Se qualcosa non sincronizza: log di ESO, poi annotazione `force-sync`.
-- Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service.
+- Se cambi la porta di un Service `LoadBalancer` e il PC non risponde, ricrea il Service. Vale anche dopo aver aggiunto il listener 443 al Gateway: `kubectl delete svc -n envoy-gateway-system envoy-envoy-gateway-system-ingresso-<hash>` e Envoy Gateway lo ricrea.
+- Su una rete aziendale che ispeziona il traffico HTTPS, i Pod di cert-manager vanno in `ImagePullBackOff` e Let's Encrypt dà `x509: certificate signed by unknown authority`: il blocco E del recap va fatto su una rete senza ispezione.
 
 ## Prossimi passi
 
