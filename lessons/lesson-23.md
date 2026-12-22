@@ -54,3 +54,26 @@ helm repo add argo https://argoproj.github.io/argo-helm
 helm repo update
 helm search repo argo/argo-cd --versions | Select-Object -First 5
 ```
+
+## Cosa abbiamo fatto
+
+- Argo CD installato con `platform/argocd-values.yaml` (dex e notifications spenti), interfaccia con `kubectl port-forward service/argocd-server -n argocd 8085:443` e https://localhost:8085 (8080 è occupata dall'ambiente `default`).
+- `platform/argocd-app-dev.yaml`: Application `counter-dev`, con `path: helm/counter` e `valueFiles: ../env/dev.yaml`.
+- Primo sync manuale: l'unica differenza era l'annotazione `argocd.argoproj.io/tracking-id`. I Pod **non** sono stati ricreati (è cambiato il `metadata` del Deployment, non il `template`) e il contatore è rimasto.
+- Poi `syncPolicy.automated` con `selfHeal: true`.
+
+## Le due prove
+
+- `kubectl scale --replicas=3`: i due Pod in più sono stati chiusi dopo pochi secondi (self-heal).
+- `replicas: "2"` in `helm/env/dev.yaml`, commit e push: Argo CD ha applicato il nuovo commit da solo (dopo qualche minuto, o subito con **Refresh**).
+
+## Errori incontrati
+
+- `path: ..` esce dal repository ("app path outside root"): `path` parte dalla radice del repository, `valueFiles` dalla cartella del chart.
+- `Unknown` = Argo CD non riesce a fare il confronto (leggere le `conditions` dell'Application); `OutOfSync` = confronto riuscito e c'è una differenza.
+
+## Da ricordare
+
+- Su `dev` non si usa più `helm upgrade`; `helm list` mostra ancora la vecchia release, è un residuo.
+- Le modifiche a mano su `dev` vengono annullate: si modifica Git.
+

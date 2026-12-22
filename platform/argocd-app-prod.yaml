@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: counter-prod
+  namespace: argocd
+spec:
+  project: default # il contenitore di permessi predefinito di Argo CD
+  source:
+    repoURL: https://github.com/enri-arn/kuberneetes-local-test.git
+    targetRevision: main # quale ramo seguire
+    path: helm/counter # la cartella del chart nel repository
+    helm:
+      releaseName: counter
+      valueFiles:
+        - ../env/prod.yaml # i values di prod, con percorso RELATIVO alla cartella del chart
+  destination:
+    server: https://kubernetes.default.svc # "il cluster in cui giri"
+    namespace: prod
