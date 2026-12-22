@@ -6,11 +6,11 @@ La stessa app gira tre volte nello stesso cluster:
 
 | | namespace `default` | namespace `dev` | namespace `prod` |
 |---|---|---|---|
-| Installata con | `kubectl apply` (file in `k8s/`) | `helm` + `helm/env/dev.yaml` | `helm` + `helm/env/prod.yaml` |
+| Gestita da | `kubectl apply` (file in `k8s/`) | Argo CD, sync automatico (`helm/env/dev.yaml`) | Argo CD, sync manuale (`helm/env/prod.yaml`) |
 | Token da | SealedSecret | OpenBao (`counter/dev`) | OpenBao (`counter/prod`) |
 | Indirizzo diretto | http://localhost:8080 | http://localhost:8082 | http://localhost:8083 |
 | Indirizzo dal Gateway | non c'è | https://dev.arvet.info | https://prod.arvet.info |
-| Pod | 2 frontend, 1 backend | 1 frontend, 1 backend | 2 frontend, 1 backend |
+| Pod | 2 frontend, 1 backend | 2 frontend, 1 backend | 2 frontend, 1 backend |
 
 ## La mappa (uguale nei tre namespace)
 
@@ -81,6 +81,12 @@ Se `login` risponde `permission denied`, quel file non appartiene a **questo** O
 
 Non serve rifare `apply` o `helm install`: il cluster ricorda.
 
+Interfaccia di Argo CD (il comando resta aperto):
+
+```powershell
+kubectl port-forward service/argocd-server -n argocd 8085:443    # https://localhost:8085, utente admin
+```
+
 ## Vedere cosa succede
 
 ```powershell
@@ -88,8 +94,8 @@ kubectl get pods -n <namespace> -w                       # stato in tempo reale
 kubectl describe pod <nome> -n <namespace>               # perché non parte (Events)
 kubectl logs deployment/counter-backend -n <namespace>   # cosa scrive l'app
 kubectl get svc,pvc -n <namespace>
-helm list -A
-helm get values counter -n dev
+kubectl get application -n argocd                        # Synced? Healthy?
+helm list -A                                             # solo la piattaforma conta: le release counter sono residui
 ```
 
 | Stato del Pod | Di solito significa |
@@ -106,9 +112,11 @@ helm get values counter -n dev
 docker build -t counter-frontend:<nuovo tag> ./frontend
 # default: cambiare il tag in k8s/frontend-deployment.yaml, poi
 kubectl apply -f k8s/frontend-deployment.yaml
-# dev: cambiare il tag in helm/env/dev.yaml, poi
-helm upgrade counter helm/counter -n dev -f helm/env/dev.yaml --wait
+# dev: cambiare il tag in helm/env/dev.yaml, poi commit e push: Argo CD applica da solo
+# prod: stessa cosa in helm/env/prod.yaml, poi in Argo CD controllare il Diff e premere Sync
 ```
+
+Su `dev` e `prod` **non** si usano più `helm upgrade`, `kubectl edit` o `kubectl scale`: la verità è in Git.
 
 Dopo aver cambiato solo una ConfigMap o un Secret: `kubectl rollout restart deployment/<nome> -n <namespace>`.
 
@@ -256,12 +264,18 @@ kubectl get certificate -n envoy-gateway-system -w        # READY True dopo 1-3 
 
 I record `A` `dev` e `prod` su Cloudflare (`127.0.0.1`, DNS only) sono già a posto: sono sul DNS, non sul PC.
 
-### F. dev e prod
+### F. dev e prod (con Argo CD)
 
 ```powershell
-helm install counter helm/counter -n dev  --create-namespace -f helm/env/dev.yaml  --wait
-helm install counter helm/counter -n prod --create-namespace -f helm/env/prod.yaml --wait
+helm repo add argo https://argoproj.github.io/argo-helm
+helm repo update
+helm install argocd argo/argo-cd --version 10.20.13 -n argocd --create-namespace -f platform/argocd-values.yaml --wait
+kubectl create namespace dev
+kubectl create namespace prod
+kubectl apply -f platform/argocd-app-dev.yaml -f platform/argocd-app-prod.yaml
 ```
+
+`dev` si allinea da solo; per `prod` aprire Argo CD e premere **Sync**. La password iniziale di `admin` è nel Secret `argocd-initial-admin-secret` (namespace `argocd`): cambiarla e cancellare il Secret.
 
 Verifica: `kubectl get pods -A`, poi `https://dev.arvet.info` e `https://prod.arvet.info`.
 
@@ -285,8 +299,7 @@ Verifica: `kubectl get pods -A`, poi `https://dev.arvet.info` e `https://prod.ar
 
 ## Prossimi passi
 
-1. Argo CD (GitOps): il cluster si allinea a quello che c'è in Git.
-2. Pipeline (GitHub Actions): costruisce le immagini e aggiorna il tag in Git.
+1. Pipeline (GitHub Actions): costruisce le immagini e aggiorna il tag in Git.
 
 ## Mettiti alla prova
 

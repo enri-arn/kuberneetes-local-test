@@ -3,7 +3,7 @@
 Un contatore: apri una pagina, premi un pulsante, il numero sale e resta salvato.
 L'applicazione è piccolissima apposta. Tutto il resto serve a farla girare **come un'applicazione vera**: con un nome su internet, HTTPS, segreti fuori dal codice, più ambienti e dati che sopravvivono ai riavvii.
 
-Stato al 20 dicembre 2026.
+Stato al 22 dicembre 2026.
 
 **Indice**
 1. [La mappa](#1-la-mappa)
@@ -308,10 +308,16 @@ Il principio di tutto: **tu descrivi quello che vuoi, un controller lavora finch
 | **chart** | i modelli (`helm/counter/`) |
 | **values** | i valori che riempiono i modelli; `helm/env/*.yaml` cambiano per ambiente |
 | **release / revision** | un'installazione del chart / ogni sua modifica, a cui si può tornare |
+| **Argo CD** | legge il repository su GitHub e allinea il cluster (**GitOps**) |
+| **Application** | "questa cartella del repository va in questo namespace": `counter-dev` (automatica, con self-heal), `counter-prod` (Sync a mano) |
 | **Git** | la storia dei file |
 | **GitHub** | la copia online del repository |
 
-Release Helm installate: `counter` (in `dev` e in `prod`), `eg` (Envoy Gateway), `openbao`, `external-secrets`, `cert-manager`.
+Release Helm installate: `eg` (Envoy Gateway), `openbao`, `external-secrets`, `cert-manager`, `argocd`. Le release `counter` di `dev` e `prod` sono un residuo: ora le gestisce Argo CD, che usa il chart solo per generare gli YAML. Su quegli ambienti non si usa più `helm upgrade`.
+
+```text
+commit + push ──> GitHub <──legge── Argo CD ──applica──> dev, prod
+```
 
 ---
 
@@ -319,13 +325,13 @@ Release Helm installate: `counter` (in `dev` e in `prod`), `eg` (Envoy Gateway),
 
 | | `default` | `dev` | `prod` |
 |---|---|---|---|
-| Installato con | `kubectl apply` | Helm | Helm |
+| Gestito da | `kubectl apply` | Argo CD (automatico) | Argo CD (Sync a mano) |
 | Indirizzo HTTPS | — | `https://dev.arvet.info` | `https://prod.arvet.info` |
 | Indirizzo diretto | `localhost:8080` | `localhost:8082` | `localhost:8083` |
-| Pod frontend | 2 | 1 | 2 |
+| Pod frontend | 2 | 2 | 2 |
 | Segreto da | Sealed Secrets | OpenBao `counter/dev` | OpenBao `counter/prod` |
 
-Ogni ambiente ha il suo contatore. Gli altri namespace (`envoy-gateway-system`, `openbao`, `external-secrets`, `cert-manager`, `kube-system`, `local-path-storage`) sono la **piattaforma**: servizi condivisi.
+Ogni ambiente ha il suo contatore. Gli altri namespace (`envoy-gateway-system`, `openbao`, `external-secrets`, `cert-manager`, `kube-system`, `local-path-storage`, `argocd`) sono la **piattaforma**: servizi condivisi.
 
 ---
 
@@ -344,6 +350,8 @@ lessons/            una lezione per argomento, più recap.md (comandi)
 | File in `platform/` | A cosa serve |
 |---|---|
 | `gateway.yaml` | GatewayClass e Gateway |
+| `argocd-values.yaml` | installazione di Argo CD |
+| `argocd-app-*.yaml` | le due Application |
 | `openbao-values.yaml` | disco di OpenBao, injector spento |
 | `openbao-policy-*.hcl` | cosa ESO può leggere |
 | `openbao-clustersecretstore.yaml` | come ESO raggiunge OpenBao |
@@ -368,6 +376,7 @@ Segui il viaggio dall'esterno verso l'interno e fermati al primo passo che falli
 | Il nome porta a me? | `Resolve-DnsName dev.arvet.info` |
 | HTTPS risponde, saltando il DNS? | `curl.exe -I --resolve dev.arvet.info:443:127.0.0.1 https://dev.arvet.info/` |
 | Il Gateway è pronto? | `kubectl get gateway,httproute -A` |
+| Il cluster coincide con Git? | `kubectl get application -n argocd` |
 | I Pod girano? | `kubectl get pods -n dev` |
 | Perché un Pod non parte? | `kubectl describe pod <nome> -n dev` |
 | Cosa scrive l'app? | `kubectl logs deployment/counter-backend -n dev` |
@@ -394,5 +403,4 @@ Dopo un riavvio del PC: avvia Docker Desktop, poi fai l'**unseal** di OpenBao (c
 - il namespace `eso-test`, con un Secret che contiene il vecchio token di prova.
 
 **Cosa manca** (prossime lezioni):
-1. **Argo CD:** il cluster si allinea da solo a quello che c'è su GitHub.
-2. **Pipeline (GitHub Actions):** costruisce le immagini, le pubblica in un archivio e aggiorna la versione in Git.
+1. **Pipeline (GitHub Actions):** costruisce le immagini, le pubblica in un archivio e aggiorna la versione in Git.
