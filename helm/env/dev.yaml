@@ -2,7 +2,7 @@ backend:
   secretPath: "counter/dev"
 frontend:
   imageTag: "1.2"
-  replicas: "1"
+  replicas: "2"
   port: "8082"
 gateway:
   host: "dev.arvet.info"
